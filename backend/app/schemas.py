@@ -29,3 +29,16 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+
+
+class HandoverPayload(BaseModel):
+    """按会场导出节目交接包的请求体。"""
+
+    venue: str | None = None
+
+
+class ConfirmStartPayload(BaseModel):
+    """调度员凭交接回执确认开演的请求体。"""
+
+    receipt_no: str | None = None
+    slot: str | None = None

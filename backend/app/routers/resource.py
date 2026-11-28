@@ -11,10 +11,18 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
-from app.schemas import ActionPayload, ActionResult, EntryPayload, PageResult
+from app.schemas import (
+    ActionPayload,
+    ActionResult,
+    ConfirmStartPayload,
+    EntryPayload,
+    HandoverPayload,
+    PageResult,
+)
 from app.services import service_for
 from app.services.base import BaseModuleService
 from app.services.data_flow import data_flow_service
+from app.services.handover import handover_service
 
 router = APIRouter(prefix="/api", tags=["业务资源"])
 
@@ -24,6 +32,73 @@ def require_service(module: str):
     if service is None:
         raise HTTPException(status_code=404, detail=f"未知业务模块：{module}")
     return service
+
+
+# ── 节目交接包：民俗节庆按会场导出，展演组织凭回执逐场确认开演 ──
+# 注意：这些固定前缀路由必须放在通用 {module} 路由之前，
+# 否则 /api/handover/{receipt_no} 会被 /{module}/{entry_id} 抢先匹配。
+
+@router.post("/festival/{festival_id}/handover", response_model=ActionResult)
+def export_festival_handover(festival_id: int, payload: HandoverPayload) -> ActionResult:
+    """按会场导出节目交接包并完成交接；重复导出同一份交接包只返回原交接回执。"""
+    receipt, message, created = handover_service.export_handover(
+        festival_id, payload.venue or "")
+    result = ActionResult(ok=receipt is not None, message=message)
+    if receipt is not None:
+        result.entry = {"created": created, "receipt": receipt}
+    return result
+
+
+@router.get("/festival/{festival_id}/handover")
+def get_festival_handover(
+    festival_id: int, venue: str | None = Query(default=None)
+) -> Any:
+    """查交接回执：带 venue 查该会场的原回执，不带则列出本节庆全部回执。"""
+    service = require_service("festival")
+    if service.get_entry(festival_id) is None:
+        raise HTTPException(status_code=404, detail=f"节庆记录 {festival_id} 不存在或已归档")
+    if venue and venue.strip():
+        receipt = handover_service.get_receipt(festival_id, venue.strip())
+        if receipt is None:
+            raise HTTPException(
+                status_code=404, detail=f"会场「{venue.strip()}」还没有交接回执")
+        return receipt
+    return handover_service.list_receipts(festival_id)
+
+
+@router.get("/festival/{festival_id}/handover/download")
+def download_festival_handover(
+    festival_id: int, venue: str = Query(default="")
+) -> StreamingResponse:
+    """下载节目包原文件：导出时的快照，展演改期后内容不变。"""
+    found = handover_service.download_package(festival_id, venue.strip())
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"会场「{venue}」还没有已发出的节目包")
+    filename, content = found
+    return StreamingResponse(
+        iter([content]), media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/handover/{receipt_no}")
+def get_handover_receipt(receipt_no: str) -> dict[str, Any]:
+    """按回执编号查原交接回执（含当时已经确认的场次）。"""
+    receipt = handover_service.get_receipt_by_no(receipt_no)
+    if receipt is None:
+        raise HTTPException(status_code=404, detail=f"交接回执「{receipt_no}」不存在")
+    return receipt
+
+
+@router.post("/exhibition/{entry_id}/confirm-start", response_model=ActionResult)
+def confirm_exhibition_start(entry_id: int, payload: ConfirmStartPayload) -> ActionResult:
+    """调度员凭交接回执为节目单内的展演确认开演；重复确认沿用原开演记录。"""
+    record, message, created = handover_service.confirm_start(
+        payload.receipt_no or "", entry_id, payload.slot)
+    result = ActionResult(ok=record is not None, message=message)
+    if record is not None:
+        result.entry = {"created": created, "record": record}
+    return result
 
 
 @router.get("/{module}", response_model=PageResult[dict])

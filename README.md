@@ -79,3 +79,25 @@ npm run dev
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
 
+## 节目交接包
+
+民俗节庆「公开发布」后，可按会场导出节目交接包交给展演调度；调度员在展演组织
+凭交接回执按收到的节目逐场确认开演。规则集中在 `backend/app/services/handover.py`：
+
+- 同一节庆同一会场只交接一次：重发同一份交接包只返回原交接回执。
+- 节目包文件是导出时的快照：展演改期后下载仍返回原文件，回执关联当时已确认的场次。
+- 确认开演只认回执节目单内的展演编号与时段，且展演自身须处于「已批准」：
+  节目单预览不能当作开演凭据，也不能借用相邻会场同名展演的资格。
+- 同一回执内同一展演编号重复确认不新增开演记录，沿用原记录。
+
+接口：
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/api/festival/{id}/handover` | 按会场导出交接包（body: `{"venue": "..."}`），幂等 |
+| GET | `/api/festival/{id}/handover?venue=...` | 查该会场原回执；不带 venue 列出全部回执 |
+| GET | `/api/festival/{id}/handover/download?venue=...` | 下载节目包原文件（CSV 快照） |
+| GET | `/api/handover/{receipt_no}` | 按回执编号查原回执（含已确认场次） |
+| POST | `/api/exhibition/{id}/confirm-start` | 凭回执确认开演（body: `{"receipt_no": "...", "slot": "..."}`） |
+
+
